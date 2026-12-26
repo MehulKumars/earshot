@@ -56,5 +56,10 @@ pub fn run(cfg: &Config, key: String, dir: &Path) -> Result<()> {
         let speaker = k["speaker"].as_str().map(String::from).or_else(|| k["speaker"].as_u64().map(|n| n.to_string()));
         s.t.add(0, 0, None, Token { text: k["text"].as_str().unwrap_or("").into(), conf: k["confidence"].as_f64().unwrap_or(1.0) as f32, start: n("start_ms") as u64, end: n("end_ms") as u64, speaker });
     }
+    // The live version knew which words were yours, so keep it.
+    let live = dir.join("transcript.live.md");
+    if !live.exists() && dir.join("transcript.md").exists() {
+        std::fs::rename(dir.join("transcript.md"), live)?;
+    }
     s.save(dir, old["title"].as_str().unwrap_or("Call"))
 }
