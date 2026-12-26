@@ -71,21 +71,26 @@ voice is dropped before it's saved or sent anywhere. The bot only works while it
 | Cost | Nothing | $0.12 per hour for the call, and as much again for the time you talk |
 | When | After you stop, or during the call (`local_when = "live"`) | Instantly |
 | Where your audio goes | Nowhere | To Soniox, encrypted |
-| Needs | A graphics card with about 3 GB free. Works without one, but slowly | Internet |
+| Needs | A graphics card with about 2 GB free. Works without one, but slowly | Internet |
 
 The free model is [Oriserve's Hindi2Hinglish Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex), a Whisper trained on
 Indian speech that writes everything in English letters. For Devanagari there is
 [Trelis' Hinglish Whisper](https://huggingface.co/Trelis/whisper-hinglish-preview) (`earshot setup hinglish`). [Silero](https://github.com/snakers4/silero-vad) skips
 sounds that aren't speech, and [WeSpeaker](https://github.com/wenet-e2e/wespeaker) tells voices apart.
 
-Measured on 24 clips (85 seconds) of recorded Hinglish from [HiACC](https://huggingface.co/datasets/Trelis/hiacc-adult-test-eval),
-comparing words by sound so that the two scripts are judged alike. A small sample, so take it as a rough guide:
+Measured on recorded Hinglish from [HiACC](https://huggingface.co/datasets/Trelis/hiacc-adult-test-eval), comparing words by
+sound so that the two scripts are judged alike. Small samples, so take them as a rough guide:
 
-| | Words wrong |
-|---|---|
-| Oriserve Apex (default) | 12% |
-| Trelis Hinglish | 21% |
-| Plain Whisper large-v3-turbo | 36% |
+| | Words wrong, 48 clips | Words wrong, first 24 |
+|---|---|---|
+| Oriserve Apex (default) | 14% | 13% |
+| Trelis Hinglish | 18% | 11% |
+| Plain Whisper large-v3-turbo | not run | 36% |
+
+In a made-up call of clear English speakers taking turns, it matched 14 of 14 turns to the right person with two people and
+20 of 20 with four. Real calls, with noise and people talking over each other, will be harder.
+
+The `[unsure: ...]` marks catch only about a quarter of the free model's mistakes, so read important parts yourself.
 
 Repeat it from the Actions tab with "try models".
 ## Good to know

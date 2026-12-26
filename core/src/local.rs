@@ -190,7 +190,7 @@ pub fn run(set: Set, many: impl Fn(usize) -> bool, jobs: Receiver<Piece>, tx: Se
         let Some(v) = answer else { let _ = tx.send(Event::Missing(from, to)); continue };
         let _ = tx.send(Event::Online(p.track));
         let words: Vec<(String, f32)> = v["words"].as_array().into_iter().flatten()
-            .filter_map(|w| Some((w[0].as_str()?.to_string(), w[1].as_f64()? as f32))).collect();
+            .filter_map(|w| Some((w[0].as_str()?.to_string(), w[1].as_f64()? as f32 * SURE))).collect();
         if words.is_empty() { continue }
         let voice = v["voice"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect::<Vec<_>>());
         let s = Said { track: p.track, from, to, words, voice };
@@ -211,6 +211,9 @@ fn like(a: &[f32], b: &[f32]) -> f32 {
     d / n(a) / n(b)
 }
 const SAME: f32 = 0.42;
+/// These models are too sure of themselves. In tests, marking words below 0.7 caught about twice as
+/// many mistakes as 0.6, so 0.7 here becomes the 0.6 that the transcript marks at.
+const SURE: f32 = 0.6 / 0.7;
 
 fn nearest(known: &mut Vec<(Vec<f32>, f32)>, v: Option<&[f32]>) -> String {
     let Some(v) = v else { return known.len().saturating_sub(1).to_string() };
