@@ -28,34 +28,40 @@ jobs:
         include:
           # Built one by one: Opus and Whisper can't be linked into a self-contained exe, the recorder can.
           - { name: recorder, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
-          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: target/release/earshot-local.exe, flags: '' }
+          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'C:/t/release/earshot-local.exe', flags: '' }
           - { name: discord, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
           - { name: linux, os: ubuntu-24.04, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       RUSTFLAGS: ${{ matrix.flags }}
     steps:
       - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.name }}
       # Shader compiler and headers for the graphics card support.
       - if: matrix.name == 'local'
         shell: pwsh
         run: |
-          $v = '1.4.328.1'  # newer shader compilers print warnings that Whisper's build takes for failures
+          $v = '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
           curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
           Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
           if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
           "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
+          # Whisper's build nests folders deeper than Windows' 260 characters allow.
+          "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
+          "TrackFileAccess=false" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+          workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
           echo VULKAN_SDK=/usr >> "$GITHUB_ENV"
-      - run: cargo test --release --locked ${{ matrix.packages }}
+      # The Linux job tests everything. Windows repeats only what differs there.
+      - if: matrix.name == 'recorder' || matrix.name == 'linux'
+        run: cargo test --release --locked ${{ matrix.packages }}
       - run: cargo build --release --locked ${{ matrix.packages }}
       - uses: actions/upload-artifact@v4
         with:

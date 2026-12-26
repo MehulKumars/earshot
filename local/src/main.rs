@@ -42,7 +42,7 @@ fn run() -> Result<()> {
     let lang = get("--lang").unwrap_or("hi".into());
     whisper_rs::install_logging_hooks(); // without a log feature this silences the engine
     let gpu = if cpu { None } else { graphics() };
-    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)) as i32;
+    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(n.get().min(4)).min(8)) as i32;
 
     let mut p = WhisperContextParameters::default();
     p.use_gpu(gpu.is_some());
