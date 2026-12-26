@@ -8,6 +8,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push replaces a build that's still running.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -25,7 +30,7 @@ jobs:
           - { name: recorder, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
           - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: target/release/earshot-local.exe, flags: '' }
           - { name: discord, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
-          - { name: linux, os: ubuntu-latest, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
+          - { name: linux, os: ubuntu-24.04, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -40,7 +45,7 @@ jobs:
       - if: matrix.name == 'local'
         shell: pwsh
         run: |
-          $v = '1.4.370.0'
+          $v = '1.4.328.1'  # newer shader compilers print warnings that Whisper's build takes for failures
           curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
           Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
           if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
