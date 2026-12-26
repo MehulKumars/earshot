@@ -1,0 +1,18 @@
+[package]
+name = "earshot"
+version.workspace = true
+edition.workspace = true
+description = "Record calls into speaker-labelled transcripts in English and Hindi"
+
+[dependencies]
+earshot-core.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+interprocess = "2.4"
+rpassword = "7"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+

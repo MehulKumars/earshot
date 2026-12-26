@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # The bundled Opus sources predate CMake 4.
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static -C control-flow-guard' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: earshot-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            target/release/earshot${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/earshot-discord${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Publish release (Windows, tags only)
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME target\release\earshot.exe target\release\earshot-discord.exe --title "Earshot $env:GITHUB_REF_NAME" --generate-notes --prerelease
