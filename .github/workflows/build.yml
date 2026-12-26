@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md']
   pull_request:
   workflow_dispatch:
 
@@ -19,25 +20,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          # One exe that needs nothing else installed.
+          - { name: recorder-windows, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
+          # Apart from the recorder, because Opus can't be linked into a self-contained exe.
+          - { name: discord-windows, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
+          - { name: linux, os: ubuntu-latest, packages: --workspace, out: target/release/earshot*, flags: '' }
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked
-      - run: cargo build --release --locked
-        env:
-          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static -C control-flow-guard' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - run: cargo test --release --locked ${{ matrix.packages }}
+      - run: cargo build --release --locked ${{ matrix.packages }}
       - uses: actions/upload-artifact@v4
         with:
-          name: earshot-${{ runner.os }}
+          name: earshot-${{ matrix.name }}
           if-no-files-found: error
           path: |
-            target/release/earshot${{ runner.os == 'Windows' && '.exe' || '' }}
-            target/release/earshot-discord${{ runner.os == 'Windows' && '.exe' || '' }}
-      - name: Publish release (Windows, tags only)
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+            ${{ matrix.out }}
+            !target/release/*.d
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: '*windows', merge-multiple: true, path: dist }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Earshot $GITHUB_REF_NAME" --generate-notes --prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME target\release\earshot.exe target\release\earshot-discord.exe --title "Earshot $env:GITHUB_REF_NAME" --generate-notes --prerelease
