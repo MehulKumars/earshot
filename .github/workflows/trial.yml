@@ -1,0 +1,65 @@
+name: trial
+
+on:
+  push:
+    branches: [win-engine]
+
+# A newer push replaces a build that's still running.
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # The bundled Opus sources predate CMake 4.
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built one by one: Opus and Whisper can't be linked into a self-contained exe, the recorder can.
+          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'C:/t/release/earshot-local.exe', flags: '' }
+          - { name: linux, os: ubuntu-24.04, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@v4
+      # Shader compiler and headers for the graphics card support.
+      - if: matrix.name == 'local'
+        shell: pwsh
+        run: |
+          $v = '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
+          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
+          Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
+          if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
+          # Whisper's build nests folders deeper than Windows' 260 characters allow.
+          "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
+          "TrackFileAccess=false" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
+          echo VULKAN_SDK=/usr >> "$GITHUB_ENV"
+      - run: cargo test --release --locked ${{ matrix.packages }}
+      - run: cargo build --release --locked ${{ matrix.packages }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os == 'windows-latest' && 'part' || 'earshot' }}-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.out }}
+            !target/release/*.d
+
