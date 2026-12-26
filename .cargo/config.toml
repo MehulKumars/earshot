@@ -1,0 +1,10 @@
+# Build the speech engine for any x86 processor from the last ten years, not just the one it's
+# compiled on. Otherwise a build made on GitHub can crash on somebody's laptop.
+[env]
+GGML_NATIVE = "OFF"
+GGML_SSE42 = "ON"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_BMI2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"

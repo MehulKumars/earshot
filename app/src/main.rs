@@ -22,8 +22,8 @@ Earshot records your calls and writes down who said what, in English and Hindi.
   earshot open [last|calls|dictionary|settings]
   earshot transcribe [folder]   transcribe a call that only has audio
 
-  earshot setup           free transcription on this computer (downloads 1.1 GB once)
-  earshot setup roman     the same, but Hindi in English letters (0.6 GB)
+  earshot setup           free transcription on this computer (downloads 0.6 GB once)
+  earshot setup hinglish  the same, but written in Devanagari (1.1 GB)
   earshot key             use the paid Soniox service instead
   earshot waybar          status for a Waybar module
   earshot install         put earshot where TopBar looks for it (Windows)

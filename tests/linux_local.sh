@@ -15,7 +15,7 @@ printf 'languages = ["en", "hi"]\nmy_name = "Mehul"\ncalls_folder = "%s/calls"\n
 echo 'Hyprland: hyper land' > "$EARSHOT_HOME/dictionary.txt"
 espeak-ng -w "$tmp/a.wav" "The build is ready and we can test it tonight"; espeak-ng -w "$tmp/b.wav" "Sure, I will review the pull request now"
 mkdir -p "$EARSHOT_HOME/models"
-truncate -s 1081140203 "$EARSHOT_HOME/models/hinglish-q5.bin"; truncate -s 885098 "$EARSHOT_HOME/models/speech.bin"; truncate -s 26530309 "$EARSHOT_HOME/models/voices.onnx"
+truncate -s 574041195 "$EARSHOT_HOME/models/roman-q5.bin"; truncate -s 885098 "$EARSHOT_HOME/models/speech.bin"; truncate -s 26530309 "$EARSHOT_HOME/models/voices.onnx"
 wait_for() { for _ in $(seq 200); do "$bin" status | grep -q "$1" && return; sleep 0.1; done; echo "never became $1"; "$bin" status; exit 1; }
 "$bin" toggle; wait_for recording
 paplay -d speakers "$tmp/a.wav"; sleep 0.8; paplay -d micsink "$tmp/b.wav"; sleep 0.8; paplay --volume=20000 -d speakers "$tmp/a.wav"; "$bin" mark hello; "$bin" status

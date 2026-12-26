@@ -14,9 +14,9 @@ engine = "auto"
 # "live" transcribes during the call.
 local_when = "after"
 
-# Free engine only. "hinglish" writes Hindi in Devanagari and English in English letters.
-# "roman" writes everything in English letters. Changing it needs: earshot setup
-local_model = "hinglish"
+# Free engine only. "roman" writes everything in English letters: "city ke kinaare".
+# "hinglish" writes in Devanagari, often English words too. Change it with: earshot setup hinglish
+local_model = "roman"
 
 # Languages spoken on your calls, for Soniox. Mixing them in one sentence is fine.
 languages = ["en", "hi"]

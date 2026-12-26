@@ -5,16 +5,18 @@ Works with Discord, Google Meet, Zoom, Teams and anything else that makes sound,
 
 - **One click or key.** Start and stop from [TopBar](https://github.com/MehulKumars/topbar), Waybar, or a shortcut.
 - **No bot joins your call.** Earshot records your microphone and what your speakers play, separately.
-- **Runs only while recording.** Nothing waits in the background, and the speech model runs in the cloud, not on your PC.
+- **Free and private.** Transcription runs on your own computer. A paid, instant service is optional.
+- **Runs only when needed.** Nothing waits in the background, and the graphics card is used only while a transcript is written.
 - **It never guesses in silence.** Words it wasn't sure of are kept as heard and marked `[unsure: ...]`.
   Your dictionary fixes known mishearings and lists every fix.
 - **Crash-safe.** Audio and transcript are saved every 10 seconds. If the internet drops, it catches up.
 
 ## Set up on Windows
 
-1. Download `earshot.exe` from the build, open a terminal beside it and run `.\earshot.exe install`.
-2. Get a key at [console.soniox.com](https://console.soniox.com) and save it: right-click the microphone
-   in TopBar and pick **Set speech key**. Without a key, calls are recorded but not transcribed.
+1. Download `earshot-windows` from the newest green build under [Actions](https://github.com/MehulKumars/earshot/actions/workflows/build.yml),
+   unzip it, open a terminal there and run `.\earshot.exe install`.
+2. Right-click the microphone in TopBar and pick **Set up free transcription** (or run `earshot setup`).
+   It downloads the speech models once, about 0.6 GB, and checks them.
 3. Click the microphone, or press **Ctrl+Alt+R**. The button turns red while it records.
 
 | | |
@@ -26,7 +28,7 @@ Works with Discord, Google Meet, Zoom, Teams and anything else that makes sound,
 ## Set up on Linux
 
 Needs PipeWire (with `pipewire-pulse`) or PulseAudio, `libpulse`, and `wl-clipboard` for copying.
-Put `earshot` in `~/.local/bin` and run `earshot key`. Then for Waybar:
+Put `earshot` and `earshot-local` in `~/.local/bin` and run `earshot setup`. Then for Waybar:
 
 ```jsonc
 "custom/earshot": {
@@ -61,27 +63,53 @@ Discord sends a bot each person's voice separately, so names are exact. It also 
 It posts a notice before it records, and won't record if it can't post. Anyone can use `/optout`, and their
 voice is dropped before it's saved or sent anywhere. The bot only works while it's running on your PC or a server.
 
+## What writes the transcript
+
+| | Free, on your computer | Soniox |
+|---|---|---|
+| Set up | `earshot setup` | `earshot key` |
+| Cost | Nothing | $0.12 per hour for the call, and as much again for the time you talk |
+| When | After you stop, or during the call (`local_when = "live"`) | Instantly |
+| Where your audio goes | Nowhere | To Soniox, encrypted |
+| Needs | A graphics card with about 3 GB free. Works without one, but slowly | Internet |
+
+The free model is [Oriserve's Hindi2Hinglish Apex](https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex), a Whisper trained on
+Indian speech that writes everything in English letters. For Devanagari there is
+[Trelis' Hinglish Whisper](https://huggingface.co/Trelis/whisper-hinglish-preview) (`earshot setup hinglish`). [Silero](https://github.com/snakers4/silero-vad) skips
+sounds that aren't speech, and [WeSpeaker](https://github.com/wenet-e2e/wespeaker) tells voices apart.
+
+Measured on 24 clips (85 seconds) of recorded Hinglish from [HiACC](https://huggingface.co/datasets/Trelis/hiacc-adult-test-eval),
+comparing words by sound so that the two scripts are judged alike. A small sample, so take it as a rough guide:
+
+| | Words wrong |
+|---|---|
+| Oriserve Apex (default) | 12% |
+| Trelis Hinglish | 21% |
+| Plain Whisper large-v3-turbo | 36% |
+
+Repeat it from the Actions tab with "try models".
 ## Good to know
 
 - **Tell people you're recording.** The menu copies a ready-made message. In many places you need everyone's agreement.
 - **Wear headphones.** Otherwise your microphone hears the others too. Earshot sets repeated lines apart, but not perfectly.
 - **Everything your PC plays is recorded**, music and notifications included.
 - **Outside the Discord bot, other people are "Speaker 1", "Speaker 2".** After a dropped connection the numbers start fresh.
-- **Cost.** Soniox lists $0.12 per hour for live audio. The call's sound is one stream, and your microphone is a second
-  one that only runs while you talk.
+- **Times are approximate with the free models**, right to within a second or two inside a long sentence.
 
 ## Privacy
 
-Audio goes to Soniox over an encrypted connection and nowhere else, unless you set a copy folder. Keys are kept in Windows
+With the free models, audio never leaves your computer unless you set a copy folder. With Soniox, it goes to them over an
+encrypted connection. Keys are kept in Windows
 Credential Manager or your Linux keyring, never in a file. The control channel is a local pipe, not a network port.
 Recordings on your disk are not encrypted by Earshot.
 
 ## Build
 
-`cargo build --release` (the Discord bot needs CMake). `tests/linux.sh` records a pretend call against a stand-in speech server.
+`cargo build --release` (needs CMake). Add `--features earshot-local/vulkan` and the Vulkan SDK for graphics card support. `tests/linux.sh` records a pretend call against a stand-in speech server.
 
 | | |
 |---|---|
 | `core/` | Settings, dictionary, live transcription, transcript, saving |
 | `app/` | The recorder: audio capture, commands, status for the bar |
+| `local/` | Runs the free speech models, as a separate program |
 | `discord/` | The Discord bot |
