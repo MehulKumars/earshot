@@ -38,8 +38,14 @@ jobs:
           key: ${{ matrix.name }}
       # Shader compiler and headers for the graphics card support.
       - if: matrix.name == 'local'
-        uses: humbletim/install-vulkan-sdk@v1.2
-        with: { version: latest, cache: true }
+        shell: pwsh
+        run: |
+          $v = '1.4.370.0'
+          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
+          Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
+          if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
