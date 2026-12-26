@@ -40,6 +40,7 @@ fn run() -> Result<()> {
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let cpu = args.iter().any(|a| a == "--cpu");
     let lang = get("--lang").unwrap_or("hi".into());
+    let (short, prompt) = (args.iter().any(|a| a == "--short"), get("--prompt"));
     whisper_rs::install_logging_hooks(); // without a log feature this silences the engine
     let gpu = if cpu { None } else { graphics() };
     let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(n.get().min(4)).min(8)) as i32;
@@ -95,6 +96,11 @@ fn run() -> Result<()> {
         p.set_n_threads(threads);
         p.set_language(Some(&lang));
         p.set_no_context(true);
+        if short {
+            // The model normally looks at 30 seconds, mostly silence here. Look at what's there, and a bit more.
+            p.set_audio_ctx(((x.len() / 320 + 100) as i32 / 64 * 64 + 64).clamp(384, 1500));
+        }
+        if let Some(t) = &prompt { p.set_initial_prompt(t) }
         p.set_no_timestamps(true);
         p.set_single_segment(true);
         p.set_print_progress(false);

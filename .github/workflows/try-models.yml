@@ -3,6 +3,7 @@ name: try models
 on:
   workflow_dispatch:
     inputs:
+      what: { description: Which to test, default: '["hinglish","roman","plain","people"]' }
       clips: { description: How many Hinglish clips to test, default: '24' }
 permissions:
   contents: read
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [hinglish, roman, plain, people]
+        what: ${{ fromJSON(inputs.what) }}
     name: ${{ matrix.what }}
     env:
       EARSHOT_HOME: /tmp/earshot
@@ -23,5 +24,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { key: try-models }
       - run: cargo build --release --locked -p earshot -p earshot-local
-      - run: ./target/release/earshot setup ${{ (matrix.what == 'roman' || matrix.what == 'people') && 'roman' || 'hinglish' }}
+      - run: ./target/release/earshot setup ${{ (startsWith(matrix.what, 'roman') || matrix.what == 'people') && 'roman' || 'hinglish' }}
       - run: pip install -q numpy soundfile pyarrow huggingface_hub && python -u tests/try_models.py target/release ${{ matrix.what }}

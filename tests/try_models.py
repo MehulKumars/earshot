@@ -6,8 +6,8 @@ from huggingface_hub import hf_hub_download, list_repo_files
 BIN, WHAT = sys.argv[1], sys.argv[2]; HOME = os.environ["EARSHOT_HOME"]; CLIPS = int(os.environ.get("CLIPS", "30"))
 
 class Worker:
-    def __init__(s, model, lang):
-        s.p = subprocess.Popen([f"{BIN}/earshot-local", "--model", model, "--vad", f"{HOME}/models/speech.bin", "--voice", f"{HOME}/models/voices.onnx", "--lang", lang, "--cpu"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(s, model, lang, *more):
+        s.p = subprocess.Popen([f"{BIN}/earshot-local", "--model", model, "--vad", f"{HOME}/models/speech.bin", "--voice", f"{HOME}/models/voices.onnx", "--lang", lang, "--cpu", *more], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         print("  ", s.p.stdout.readline().decode().strip())
     def ask(s, x):
         b = (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
@@ -41,13 +41,14 @@ if WHAT != "people":
   f = next(x for x in list_repo_files(repo, repo_type="dataset") if x.endswith(".parquet"))
   t = pq.read_table(hf_hub_download(repo, f, repo_type="dataset")); print(repo, t.num_rows, t.column_names)
   textcol = next(c for c in ("text", "transcript", "transcription", "sentence", "reference") if c in t.column_names)
-  step = max(1, t.num_rows // CLIPS); rows = t.take(list(range(0, t.num_rows, step))[:CLIPS]).to_pylist()
+  step = max(1, t.num_rows // CLIPS); pick = list(range(0, t.num_rows, step))[:CLIPS]; pick += [i + step // 2 for i in pick for _ in [0] if "short" in WHAT and i + step // 2 < t.num_rows]; rows = t.take(pick).to_pylist()
   clips = [(load(r["audio"]["bytes"]), r[textcol]) for r in rows]; secs = sum(len(x) for x, _ in clips) / 16000
   print(f"{len(clips)} clips, {secs:.0f} s of speech")
   base = hf_hub_download("ggerganov/whisper.cpp", "ggml-large-v3-turbo-q5_0.bin")
   MODELS = dict(hinglish=("Trelis Hinglish", f"{HOME}/models/hinglish-q5.bin", "hi"), roman=("Oriserve Roman", f"{HOME}/models/roman-q5.bin", "en"), plain=("plain Whisper large-v3-turbo", base, "hi"))
-  for name, model, lang in [MODELS[WHAT]]:
-      print("\n##", name); w = Worker(model, lang); t0 = time.time(); n = e = es = 0; conf = []
+  for name, model, lang in [MODELS[WHAT.split("-")[0]]]:
+      more = (["--short"] if "short" in WHAT else []) + (["--prompt", "मुझे यह favourite movie बहुत अच्छी लगी, और next weekend हम old city घूमने जाएंगे।"] if "mixed" in WHAT else [])
+      print("\n##", name, WHAT); w = Worker(model, lang, *more); t0 = time.time(); n = e = es = 0; conf = []
       for i, (x, ref) in enumerate(clips):
           t1 = time.time(); a = w.ask(x)["words"]; hyp = " ".join(q[0] for q in a); r, h = words(ref), words(hyp)
           e += align(r, h)[0]; d, ok = align([sound(q) for q in r], [sound(q) for q in h]); es += d; n += len(r)
@@ -55,6 +56,7 @@ if WHAT != "people":
           for p, k in flat:
               for _ in range(k): conf.append((p, j in ok)); j += 1
           print(f"  {i+1}: {len(x)/16000:.0f} s of speech took {time.time()-t1:.0f} s")
+          if i == CLIPS - 1: print(f"  after {CLIPS}: words wrong: {100*e/n:.1f}% as written, {100*es/n:.1f}% by sound")
           if i < 8: print("  said :", ref[:150]); print("  heard:", " ".join(f"[{q}?]" if p < 0.6 else q for q, p in a)[:190])
       print(f"  words wrong: {100*e/n:.1f}% as written, {100*es/n:.1f}% by sound. {time.time()-t0:.0f} s on the processor")
       for th in (0.4, 0.5, 0.6, 0.7, 0.8):
