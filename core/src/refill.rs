@@ -1,17 +1,18 @@
-//! Transcribes a saved recording, for calls made offline or before a key was added.
-use crate::{config::Config, dict::Dict, session::Session, stt::Engine, transcript::Token};
+//! Transcribes a saved recording: after each call with the free engine, or later for calls made
+//! offline or before anything was set up.
+use crate::{config::{self, Config}, dict::Dict, session::{Session, When}, stt::Engine, transcript::Token};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
-pub fn run(cfg: &Config, key: String, dir: &Path) -> Result<()> {
-    let flac = dir.join("audio.flac");
-    let audio = if flac.exists() { flac } else { dir.join("audio.wav") };
-    if !audio.exists() {
-        bail!("there's no recording in {}", dir.display());
-    }
-    let old: Value = std::fs::read(dir.join("transcript.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let mut s = Session::new(cfg, None);
+fn recording(dir: &Path) -> Result<std::path::PathBuf> {
+    ["audio.flac", "audio.wav"].iter().map(|f| dir.join(f)).find(|p| p.exists()).with_context(|| format!("there's no recording in {}", dir.display()))
+}
+fn old(dir: &Path) -> Value {
+    std::fs::read(dir.join("transcript.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+/// Carries over what a new transcript can't know: when the call was, and what you marked.
+fn restore(s: &mut Session, old: &Value) {
     s.dict = Dict::load();
     if let Some(t) = old["started"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) {
         s.started = t.into();
@@ -20,6 +21,83 @@ pub fn run(cfg: &Config, key: String, dir: &Path) -> Result<()> {
     for m in old["marks"].as_array().into_iter().flatten() {
         s.t.marks.push(crate::transcript::Mark { at: m["at"].as_u64().unwrap_or(0), note: m["note"].as_str().unwrap_or("").into() });
     }
+}
+/// Keeps an earlier transcript that has words in it.
+fn keep_live(dir: &Path, old: &Value) -> Result<()> {
+    let live = dir.join("transcript.live.md");
+    if !live.exists() && old["turns"].as_array().is_some_and(|t| !t.is_empty()) && dir.join("transcript.md").exists() {
+        std::fs::rename(dir.join("transcript.md"), live)?;
+    }
+    Ok(())
+}
+
+/// Calls `f` with stretches of audio, one Vec per channel.
+fn read_audio(path: &Path, mut f: impl FnMut(Vec<Vec<i16>>)) -> Result<()> {
+    let split = |v: &[i16], ch: usize| (0..ch).map(|c| v.iter().skip(c).step_by(ch).copied().collect()).collect::<Vec<Vec<i16>>>();
+    if path.extension().is_some_and(|e| e == "wav") {
+        let mut r = hound::WavReader::open(path)?;
+        let ch = r.spec().channels as usize;
+        let mut it = r.samples::<i16>().map_while(|s| s.ok());
+        loop {
+            let v: Vec<i16> = it.by_ref().take(16_000 * ch).collect();
+            if v.is_empty() { return Ok(()) }
+            f(split(&v, ch));
+        }
+    }
+    let mut r = claxon::FlacReader::open(path)?;
+    let ch = r.streaminfo().channels as usize;
+    let mut blocks = r.blocks();
+    let mut buf = vec![];
+    while let Some(b) = blocks.read_next_or_eof(buf)? {
+        f((0..ch).map(|c| b.channel(c as u32).iter().map(|&x| x as i16).collect()).collect());
+        buf = b.into_buffer();
+    }
+    Ok(())
+}
+
+/// Transcribes with whatever engine is set up. `progress` gets 0 to 100.
+pub fn run(cfg: &Config, dir: &Path, mut progress: impl FnMut(u64, &Session)) -> Result<Session> {
+    let audio = recording(dir)?;
+    let old = old(dir);
+    let mut s = Session::new(cfg, When::Now);
+    if s.audio_only() { bail!("{}", s.problem.unwrap_or_default()) }
+    if s.is_soniox() {
+        return soniox(cfg, config::soniox_key().context("add your key first: earshot key")?, dir);
+    }
+    restore(&mut s, &old);
+    let mut tracks = vec![];
+    let (mut at, total) = (0u64, crate::samples(s.length).max(1));
+    read_audio(&audio, |chans| {
+        if tracks.is_empty() {
+            // Two channels are you and the call. The Discord bot saves one, with everybody.
+            if chans.len() == 2 { tracks.push(s.track(Some(cfg.my_name.clone()))) }
+            tracks.push(s.track(None));
+            if let [me, them] = tracks[..] { s.echo = Some((me, them)) }
+        }
+        let n = chans[0].len() as u64;
+        for (t, c) in tracks.iter().zip(chans) { s.push(*t, at, c) }
+        at += n;
+        // Reading is much faster than transcribing, so don't pile up the whole call in memory.
+        while s.waiting() > 20 {
+            std::thread::sleep(Duration::from_millis(50));
+            s.poll();
+            progress((at * 100 / total).min(99), &s);
+        }
+    })?;
+    if s.length == 0 { s.length = crate::ms(at) }
+    let left = s.waiting().max(1) as u64;
+    s.end(|s| progress(100 - (s.waiting() as u64 * 10 / left).clamp(1, 10), s));
+    if s.t.words() == 0 && !s.t.missing.is_empty() { bail!("{}", s.problem.unwrap_or("the speech model failed".into())) }
+    keep_live(dir, &old)?;
+    s.save(dir, old["title"].as_str().unwrap_or("Call"))?;
+    Ok(s)
+}
+
+fn soniox(cfg: &Config, key: String, dir: &Path) -> Result<Session> {
+    let audio = recording(dir)?;
+    let old = old(dir);
+    let mut s = Session::new(&Config { engine: "soniox".into(), ..cfg.clone() }, When::Now);
+    restore(&mut s, &old);
     let e = Engine::new(cfg, &s.dict, key);
     let auth = format!("Bearer {}", e.key());
     let api = e.rest();
@@ -56,10 +134,7 @@ pub fn run(cfg: &Config, key: String, dir: &Path) -> Result<()> {
         let speaker = k["speaker"].as_str().map(String::from).or_else(|| k["speaker"].as_u64().map(|n| n.to_string()));
         s.t.add(0, 0, None, Token { text: k["text"].as_str().unwrap_or("").into(), conf: k["confidence"].as_f64().unwrap_or(1.0) as f32, start: n("start_ms") as u64, end: n("end_ms") as u64, speaker });
     }
-    // The live version knew which words were yours, so keep it.
-    let live = dir.join("transcript.live.md");
-    if !live.exists() && dir.join("transcript.md").exists() {
-        std::fs::rename(dir.join("transcript.md"), live)?;
-    }
-    s.save(dir, old["title"].as_str().unwrap_or("Call"))
+    keep_live(dir, &old)?;
+    s.save(dir, old["title"].as_str().unwrap_or("Call"))?;
+    Ok(s)
 }

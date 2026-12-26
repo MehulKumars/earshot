@@ -21,11 +21,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One exe that needs nothing else installed.
-          - { name: recorder-windows, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
-          # Apart from the recorder, because Opus can't be linked into a self-contained exe.
-          - { name: discord-windows, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
-          - { name: linux, os: ubuntu-latest, packages: --workspace, out: target/release/earshot*, flags: '' }
+          # Built one by one: Opus and Whisper can't be linked into a self-contained exe, the recorder can.
+          - { name: recorder, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
+          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: target/release/earshot-local.exe, flags: '' }
+          - { name: discord, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
+          - { name: linux, os: ubuntu-latest, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -36,23 +36,39 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
+      # Shader compiler and headers for the graphics card support.
+      - if: matrix.name == 'local'
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with: { version: latest, cache: true }
+      - if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
+          echo VULKAN_SDK=/usr >> "$GITHUB_ENV"
       - run: cargo test --release --locked ${{ matrix.packages }}
       - run: cargo build --release --locked ${{ matrix.packages }}
       - uses: actions/upload-artifact@v4
         with:
-          name: earshot-${{ matrix.name }}
+          name: ${{ matrix.os == 'windows-latest' && 'part' || 'earshot' }}-${{ matrix.name }}
           if-no-files-found: error
           path: |
             ${{ matrix.out }}
             !target/release/*.d
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # One download with everything for Windows.
+  windows:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/upload-artifact/merge@v4
+        with: { name: earshot-windows, pattern: 'part-*', delete-merged: true }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: '*windows', merge-multiple: true, path: dist }
+        with: { name: earshot-windows, path: dist }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Earshot $GITHUB_REF_NAME" --generate-notes --prerelease
         env:
           GH_TOKEN: ${{ github.token }}

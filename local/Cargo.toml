@@ -1,0 +1,16 @@
+[package]
+name = "earshot-local"
+version.workspace = true
+edition.workspace = true
+description = "Runs the free speech model on this computer, for Earshot"
+
+[features]
+# Uses the graphics card. Building it needs the Vulkan SDK; running it needs only a graphics driver.
+vulkan = ["whisper-rs/vulkan"]
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+realfft = "3.5"
+tract-onnx = "0.23"
+whisper-rs = { version = "0.16", features = ["raw-api"] }

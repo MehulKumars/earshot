@@ -1,0 +1,22 @@
+# Run by hand from the Actions tab. Downloads the real free models and measures them.
+name: try models
+on:
+  workflow_dispatch:
+    inputs:
+      clips: { description: How many Hinglish clips to test, default: '30' }
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EARSHOT_HOME: /tmp/earshot
+      CLIPS: ${{ inputs.clips }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: { key: try-models }
+      - run: cargo build --release --locked -p earshot -p earshot-local
+      - run: ./target/release/earshot setup hinglish && ./target/release/earshot setup roman
+      - run: pip install -q numpy soundfile pyarrow huggingface_hub && python tests/try_models.py target/release

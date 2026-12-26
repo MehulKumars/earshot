@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["core", "app", "discord"]
-default-members = ["core", "app", "discord"]
+members = ["core", "app", "discord", "local"]
+default-members = ["core", "app", "discord", "local"]
 
 [workspace.package]
 version = "0.1.0"

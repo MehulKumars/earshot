@@ -4,7 +4,7 @@ mod record;
 mod status;
 
 use anyhow::{bail, Context, Result};
-use earshot_core::{clock, config::{self, Config}};
+use earshot_core::{clock, config::{self, Config}, models};
 use std::{path::{Path, PathBuf}, process::Command};
 
 const HELP: &str = "\
@@ -22,7 +22,9 @@ Earshot records your calls and writes down who said what, in English and Hindi.
   earshot open [last|calls|dictionary|settings]
   earshot transcribe [folder]   transcribe a call that only has audio
 
-  earshot key             save your Soniox key
+  earshot setup           free transcription on this computer (downloads 1.1 GB once)
+  earshot setup roman     the same, but Hindi in English letters (0.6 GB)
+  earshot key             use the paid Soniox service instead
   earshot waybar          status for a Waybar module
   earshot install         put earshot where TopBar looks for it (Windows)
 ";
@@ -40,8 +42,12 @@ fn run(args: &[String]) -> Result<()> {
     let rest = args.get(1..).unwrap_or_default().join(" ");
     match args.first().map(String::as_str).unwrap_or("help") {
         "record" => record::run()?, // the background process itself
-        "toggle" => if !ipc::send("stop")? { spawn()? },
-        "start" => if status::read()["state"] == "recording" { println!("Already recording.") } else { spawn()? },
+        "finish" => {
+            let a = |i: usize| args.get(i).map_or("", |s| s);
+            record::finish(a(1), a(2), a(3))?
+        }, // after a call
+        "toggle" => if !ipc::send("stop")? { spawn(&["record"])? },
+        "start" => if status::read()["state"] == "recording" { println!("Already recording.") } else { spawn(&["record"])? },
         "stop" => need(ipc::send("stop")?)?,
         "pause" => need(ipc::send("pause")?)?,
         "mark" => need(ipc::send(&format!("mark {rest}"))?)?,
@@ -71,10 +77,10 @@ fn run(args: &[String]) -> Result<()> {
         }
         "transcribe" => {
             let dir = if rest.is_empty() { last()? } else { PathBuf::from(rest) };
-            let key = config::soniox_key().context("add your key first: earshot key")?;
             println!("Transcribing {}", dir.display());
-            earshot_core::refill::run(&Config::load()?, key, &dir)?;
-            println!("Done.");
+            let began = std::time::Instant::now();
+            let s = earshot_core::refill::run(&Config::load()?, &dir, |pc, _| print!("\r{pc}%  "))?;
+            println!("\rDone: {} words from {} in {}{}.", s.t.words(), clock(s.length), clock(began.elapsed().as_millis() as u64), s.device.map_or(String::new(), |d| format!(", on {d}")));
         }
         "key" => {
             Config::load()?;
@@ -82,7 +88,18 @@ fn run(args: &[String]) -> Result<()> {
             let k = rpassword::read_password()?;
             if k.trim().is_empty() { bail!("nothing pasted, nothing saved") }
             config::save_secret("soniox", &k)?;
-            println!("Saved in your system's password store.");
+            Config::set("engine", "soniox")?;
+            println!("Saved in your system's password store. Calls now use Soniox. To go back to free: earshot setup");
+        }
+        "setup" => {
+            let r = setup(rest.replace("--wait", "").trim());
+            if rest.contains("--wait") {
+                // The window was opened by TopBar and would vanish with the message in it.
+                if let Err(e) = &r { println!("\n{e:#}") }
+                println!("\nPress Enter to close.");
+                let _ = std::io::stdin().read_line(&mut String::new());
+            }
+            r?
         }
         "install" => install()?,
         "help" | "--help" | "-h" => print!("{HELP}"),
@@ -104,15 +121,35 @@ fn last() -> Result<PathBuf> {
 }
 
 /// Starts the recorder on its own, so it outlives the terminal or bar that started it.
-fn spawn() -> Result<()> {
+pub fn spawn(args: &[&str]) -> Result<()> {
     use std::process::Stdio;
     let mut c = Command::new(std::env::current_exe()?);
-    c.arg("record").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000 | 0x0000_0200); // no window, own group
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.spawn()?;
+    Ok(())
+}
+
+fn setup(kind: &str) -> Result<()> {
+    let kind = match kind { "" => Config::load()?.local_model, "hinglish" | "roman" => kind.to_string(), x => bail!("don't know the model \"{x}\"") };
+    if !earshot_core::local::program().exists() {
+        bail!("{} is missing. It comes in the same download as earshot", earshot_core::local::program().display());
+    }
+    println!("Getting the free speech models from Hugging Face. This happens once.\n");
+    let mut last = std::time::Instant::now();
+    models::install(&kind, |name, at, size| {
+        if at == size || last.elapsed().as_millis() > 300 {
+            last = std::time::Instant::now();
+            print!("\r{name}: {} of {} MB   {}", at / 1_000_000, size / 1_000_000, if at == size { "\n" } else { "" });
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
+    })?;
+    Config::set("local_model", &kind)?;
+    Config::set("engine", "local")?;
+    println!("\nReady. Calls are now transcribed on this computer, for free, when you stop recording.");
     Ok(())
 }
 
@@ -144,7 +181,7 @@ fn waybar() -> serde_json::Value {
     let text = match state {
         "recording" => format!("● {}", secs(g("elapsed"))),
         "paused" => format!("‖ {}", secs(g("elapsed"))),
-        "saving" => "Saving".into(),
+        "saving" => if g("progress").is_empty() { "Saving".into() } else { format!("Writing {}%", g("progress")) },
         "saved" => "Saved".into(),
         "error" => "Not recording".into(),
         _ => "○".into(),
@@ -200,8 +237,12 @@ fn install() -> Result<()> {
     let me = std::env::current_exe()?;
     if me != to {
         std::fs::copy(&me, &to).context("couldn't copy. Stop recording first, then try again")?;
+        let engine = earshot_core::local::program();
+        if engine.exists() {
+            std::fs::copy(&engine, config::home().join("earshot-local.exe")).context("couldn't copy earshot-local.exe. Is it transcribing right now?")?;
+        }
     }
-    println!("Installed to {}\nTopBar shows the record button within a few seconds.\nNext, add your speech key: \"{}\" key", to.display(), to.display());
+    println!("Installed to {}\nTopBar shows the record button within a few seconds.\nNext, set up free transcription: \"{}\" setup", to.display(), to.display());
     Ok(())
 }
 #[cfg(not(windows))]

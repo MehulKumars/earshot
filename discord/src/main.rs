@@ -1,7 +1,7 @@
 //! A bot that joins your voice channel and writes down who said what. Discord sends each
 //! person's voice separately, so names are exact and nobody has to be told apart by sound.
 use anyhow::{Context as _, Result};
-use earshot_core::{audio::Recorder, clock, config::{self, Config}, ms, session::{copy_out, folder, Session}, transcript::Mark};
+use earshot_core::{audio::Recorder, clock, config::{self, Config}, ms, session::{copy_out, folder, Session, When}, transcript::Mark};
 use serenity::{all::*, async_trait};
 use songbird::{driver::{Channels, DecodeConfig, DecodeMode, SampleRate}, events::{CoreEvent, Event as VoiceEvent, EventContext, EventHandler as VoiceHandler}, SerenityInit};
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
@@ -94,7 +94,7 @@ impl Call {
 
     /// Blocking: waits for the last words, then writes the files.
     fn finish(mut self, cfg: &Config) -> Result<String> {
-        self.s.end(|| {});
+        self.s.end(|_| {});
         self.s.save(&self.dir, &self.title)?;
         let mut note = String::new();
         if let Some(w) = self.wav.take() {
@@ -130,7 +130,7 @@ impl Bot {
         // Tell the room before anything is recorded. If that can't be posted, don't record.
         c.channel_id.say(&ctx.http, format!("🔴 Recording and transcribing <#{channel}> for {}. Use /optout and your voice is left out.", c.user.mention()))
             .await.context("I can't post in this channel, so I can't tell people they're being recorded")?;
-        let s = Session::new(&self.cfg, config::soniox_key());
+        let s = Session::new(&self.cfg, When::Now);
         let dir = folder(&self.cfg, &s.started, &title);
         std::fs::create_dir_all(&dir)?;
         let wav = Recorder::new(&dir.join("audio.wav"), 1)?;
@@ -241,7 +241,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let token = config::secret("discord", "DISCORD_TOKEN").context("no bot token yet. Run: earshot-discord token")?;
-    if config::soniox_key().is_none() { eprintln!("No Soniox key yet, so calls are recorded but not transcribed. Run: earshot key") }
+    if let Some(p) = Session::new(&cfg, When::Now).problem { eprintln!("Calls will be recorded but not transcribed: {p}") }
     let voice = songbird::Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(Channels::Mono, SampleRate::Hz16000)));
     let calls: Calls = Default::default();
     let bot = Bot { cfg: cfg.clone(), calls: calls.clone(), owner: Mutex::new(None) };
@@ -266,7 +266,7 @@ mod tests {
         std::env::set_var("EARSHOT_HOME", &home);
         let cfg = Config::load().unwrap();
         let mut c = Call {
-            s: Session::new(&cfg, None), names: HashMap::from([(1, "Neha".into()), (2, "Kabir".into())]), ssrc: HashMap::from([(10, 1), (20, 2)]),
+            s: Session::new(&cfg, When::Now), names: HashMap::from([(1, "Neha".into()), (2, "Kabir".into())]), ssrc: HashMap::from([(10, 1), (20, 2)]),
             tracks: HashMap::new(), out: HashSet::from([2]), wav: Some(Recorder::new(&home.join("audio.wav"), 1).unwrap()),
             dir: home.clone(), title: "t".into(), ticks: 0, channel: 1.into(), text: 1.into(),
         };

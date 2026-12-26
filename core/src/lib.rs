@@ -3,6 +3,8 @@
 pub mod audio;
 pub mod config;
 pub mod dict;
+pub mod local;
+pub mod models;
 pub mod refill;
 pub mod session;
 pub mod stt;

@@ -48,6 +48,11 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    pub fn clear_words(&mut self) {
+        self.segs.clear();
+        self.open.clear();
+        self.voices.clear();
+    }
     /// `name` is who the track belongs to, or None when it holds several people.
     pub fn add(&mut self, track: usize, session: u32, name: Option<&str>, t: Token) {
         if t.text.starts_with('<') && t.text.ends_with('>') {

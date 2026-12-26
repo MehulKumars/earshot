@@ -23,6 +23,10 @@ pub enum Event {
     Offline(usize, String),
     /// Audio that never got transcribed.
     Missing(u64, u64),
+    /// What the free model runs on.
+    Device(String),
+    /// The whole transcript again, with people told apart better.
+    Rebuild(Vec<(usize, Token)>),
 }
 
 pub enum Input {

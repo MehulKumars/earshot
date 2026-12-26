@@ -4,7 +4,21 @@ use std::path::PathBuf;
 
 const DEFAULT: &str = r#"# Earshot settings. Used from the next recording on.
 
-# Languages spoken on your calls. Mixing them in one sentence is fine.
+# What turns speech into text:
+#   "local"  = free, on this computer. Nothing leaves it. Set up with: earshot setup
+#   "soniox" = paid and instant. Set up with: earshot key
+#   "auto"   = local once it's set up, otherwise Soniox if there's a key
+engine = "auto"
+
+# Free engine only. "after" transcribes when you stop, so games keep the graphics card.
+# "live" transcribes during the call.
+local_when = "after"
+
+# Free engine only. "hinglish" writes Hindi in Devanagari and English in English letters.
+# "roman" writes everything in English letters. Changing it needs: earshot setup
+local_model = "hinglish"
+
+# Languages spoken on your calls, for Soniox. Mixing them in one sentence is fine.
 languages = ["en", "hi"]
 
 # Your name in transcripts.
@@ -34,6 +48,9 @@ region = "us"
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub engine: String,
+    pub local_when: String,
+    pub local_model: String,
     pub languages: Vec<String>,
     pub my_name: String,
     pub calls_folder: String,
@@ -53,6 +70,9 @@ impl Default for Config {
 // The same fields without defaults, so DEFAULT above is the only place values live.
 #[derive(Deserialize)]
 struct Raw {
+    engine: String,
+    local_when: String,
+    local_model: String,
     languages: Vec<String>,
     my_name: String,
     calls_folder: String,
@@ -65,6 +85,9 @@ struct Raw {
 impl From<Raw> for Config {
     fn from(r: Raw) -> Self {
         Config {
+            engine: r.engine,
+            local_when: r.local_when,
+            local_model: r.local_model,
             languages: r.languages,
             my_name: r.my_name,
             calls_folder: r.calls_folder,
@@ -110,6 +133,20 @@ impl Config {
         }
         let text = std::fs::read_to_string(&f)?;
         toml::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("{} has a mistake in it", f.display()))
+    }
+    /// Changes one setting in the file and leaves the rest, comments included, as it was.
+    pub fn set(key: &str, value: &str) -> Result<()> {
+        Config::load()?;
+        let f = settings_file();
+        let text = std::fs::read_to_string(&f)?;
+        let line = format!("{key} = \"{value}\"");
+        let mut found = false;
+        let mut out: Vec<String> = text.lines().map(|l| {
+            if l.split_once('=').is_some_and(|(k, _)| k.trim() == key) { found = true; line.clone() } else { l.into() }
+        }).collect();
+        if !found { out.push(line) }
+        crate::write_atomic(&f, (out.join("\n") + "\n").as_bytes())?;
+        Ok(())
     }
     pub fn calls_dir(&self) -> PathBuf {
         if self.calls_folder.trim().is_empty() {

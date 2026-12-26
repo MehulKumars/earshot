@@ -34,9 +34,10 @@ pub fn listen(tx: Sender<String>) -> Result<()> {
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
             let mut line = String::new();
-            if BufReader::new(c).read_line(&mut line).is_ok() && !line.trim().is_empty() && tx.send(line.trim().into()).is_err() {
-                return;
-            }
+            if BufReader::new(c).read_line(&mut line).is_err() || line.trim().is_empty() { continue }
+            // After a stop, step aside at once, so the next click starts a new recording even
+            // while this one is still saving.
+            if tx.send(line.trim().into()).is_err() || line.trim() == "stop" { return }
         }
     });
     Ok(())

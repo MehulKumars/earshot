@@ -1,13 +1,28 @@
 //! One call: its tracks, the live transcript, and the files it leaves behind.
-use crate::{config::Config, dict::Dict, stt::{self, Engine, Event, Input, Track}, transcript::Transcript, write_atomic};
+use crate::{config::{self, Config}, dict::Dict, local, models, stt::{self, Engine, Event, Input, Track}, transcript::Transcript, write_atomic};
 use anyhow::Result;
-use std::{path::{Path, PathBuf}, sync::{mpsc::{channel, Receiver, Sender}, Arc}, thread::JoinHandle};
+use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::{channel, Receiver, Sender}, Arc, Mutex}, thread::JoinHandle};
 
 struct Live {
     name: Option<String>,
     tx: Sender<Input>,
     join: JoinHandle<()>,
     partial: String,
+}
+/// What happens to the audio.
+enum How {
+    Soniox(Engine),
+    /// The free engine: pieces of speech from every track, for one shared model.
+    Local(Option<Sender<local::Piece>>),
+    /// Only saved. True when the free engine will transcribe it after the call.
+    Keep(bool),
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum When {
+    /// Whatever the settings say.
+    Settings,
+    /// Transcribe as audio comes in, whatever the settings say.
+    Now,
 }
 pub struct Session {
     pub t: Transcript,
@@ -18,34 +33,73 @@ pub struct Session {
     /// (microphone track, call track), when echo is possible.
     pub echo: Option<(usize, usize)>,
     pub length: u64,
-    engine: Option<Engine>,
+    /// Graphics card or processor, once the free engine has started.
+    pub device: Option<String>,
+    how: How,
+    worker: Option<JoinHandle<()>>,
+    many: Arc<Mutex<Vec<bool>>>,
+    waiting: Arc<AtomicUsize>,
     tracks: Vec<Live>,
     ev: (Sender<Event>, Receiver<Event>),
     saved: usize,
 }
 
 impl Session {
-    /// Without a key the call is still recorded, just not transcribed.
-    pub fn new(cfg: &Config, key: Option<String>) -> Session {
+    /// Without an engine the call is still recorded, just not transcribed.
+    pub fn new(cfg: &Config, when: When) -> Session {
         #[allow(deprecated)] // ring builds everywhere without extra tools
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dict = Dict::load();
-        let engine = key.map(|k| Engine::new(cfg, &dict, k));
+        let ev = channel();
+        let (many, waiting) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicUsize::new(0)));
+        let (mut problem, mut worker) = (None, None);
+        let set = || local::program().exists().then(|| models::installed(&cfg.local_model)).flatten();
+        let how = match cfg.engine.as_str() {
+            "soniox" => None,
+            _ => set(),
+        }.map(|set| {
+            if when == When::Settings && cfg.local_when != "live" { return How::Keep(true) }
+            let (jobs, rx) = channel();
+            let (m, w, tx) = (many.clone(), waiting.clone(), ev.0.clone());
+            worker = Some(std::thread::spawn(move || local::run(set, |t| m.lock().unwrap().get(t) == Some(&true), rx, tx, w)));
+            How::Local(Some(jobs))
+        }).or_else(|| {
+            (cfg.engine != "local").then(config::soniox_key).flatten().map(|k| How::Soniox(Engine::new(cfg, &dict, k)))
+        }).unwrap_or_else(|| {
+            problem = Some(if cfg.engine == "soniox" { "there's no Soniox key. Run: earshot key" } else { "transcription isn't set up. Run: earshot setup" }.to_string());
+            How::Keep(false)
+        });
         Session {
-            t: Transcript::default(), dict, started: chrono::Local::now(),
-            problem: engine.is_none().then(|| "no speech key yet".into()),
-            echo: None, length: 0, engine, tracks: vec![], ev: channel(), saved: 0,
+            t: Transcript::default(), dict, started: chrono::Local::now(), problem,
+            echo: None, length: 0, device: None, how, worker, many, waiting, tracks: vec![], ev, saved: 0,
         }
+    }
+    /// The free engine should transcribe the saved audio once the call is over.
+    pub fn later(&self) -> bool {
+        matches!(self.how, How::Keep(true))
+    }
+    pub fn is_soniox(&self) -> bool {
+        matches!(self.how, How::Soniox(_))
+    }
+    /// Nothing will ever transcribe this call by itself.
+    pub fn audio_only(&self) -> bool {
+        matches!(self.how, How::Keep(false))
+    }
+    /// Pieces of speech still to be transcribed by the free engine.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Relaxed)
     }
     /// `name` for one known person, None for a mix of people.
     pub fn track(&mut self, name: Option<String>) -> usize {
         let id = self.tracks.len();
         let (tx, rx) = channel();
-        let (engine, out, many) = (self.engine.clone(), self.ev.0.clone(), name.is_none());
-        let join = std::thread::spawn(move || match engine {
-            Some(e) => stt::run(e, Track { id, many }, rx, out),
-            None => while let Ok(Input::Audio(..)) = rx.recv() {},
-        });
+        let many = name.is_none();
+        self.many.lock().unwrap().push(many);
+        let join = match &self.how {
+            How::Soniox(e) => { let (e, out) = (e.clone(), self.ev.0.clone()); std::thread::spawn(move || stt::run(e, Track { id, many }, rx, out)) }
+            How::Local(jobs) => { let (j, w) = (jobs.clone().expect("the call is still running"), self.waiting.clone()); std::thread::spawn(move || local::cut_track(id, rx, j, w)) }
+            How::Keep(_) => std::thread::spawn(move || while let Ok(Input::Audio(..)) = rx.recv() {}),
+        };
         self.tracks.push(Live { name, tx, join, partial: String::new() });
         id
     }
@@ -58,6 +112,11 @@ impl Session {
                 Event::Final { track, session, token } => self.t.add(track, session, self.tracks[track].name.as_deref(), token),
                 Event::Partial { track, text } => self.tracks[track].partial = text,
                 Event::Online(_) => self.problem = None,
+                Event::Device(d) => self.device = Some(d),
+                Event::Rebuild(tokens) => {
+                    self.t.clear_words();
+                    for (track, token) in tokens { self.t.add(track, 0, self.tracks[track].name.as_deref(), token) }
+                }
                 Event::Offline(_, why) => self.problem = Some(why),
                 Event::Missing(a, b) => match self.t.missing.last_mut() {
                     Some(l) if a <= l.1 && b >= l.0 => *l = (l.0.min(a), l.1.max(b)),
@@ -95,14 +154,15 @@ impl Session {
         if self.t.words() != self.saved { self.save(dir, title) } else { Ok(()) }
     }
     /// Waits for the last words.
-    pub fn end(&mut self, mut waiting: impl FnMut()) {
+    pub fn end(&mut self, mut waiting: impl FnMut(&Session)) {
         for t in &self.tracks {
             let _ = t.tx.send(Input::End);
         }
-        while self.tracks.iter().any(|t| !t.join.is_finished()) {
+        if let How::Local(jobs) = &mut self.how { *jobs = None }
+        while self.tracks.iter().any(|t| !t.join.is_finished()) || self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
             std::thread::sleep(std::time::Duration::from_millis(50));
             self.poll();
-            waiting();
+            waiting(self);
         }
         self.poll();
         for t in &mut self.tracks { t.partial.clear() }
