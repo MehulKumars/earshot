@@ -112,7 +112,8 @@ pub fn program() -> PathBuf {
 impl Worker {
     fn start(set: &Set, cpu: bool) -> Result<(Worker, String)> {
         let mut c = Command::new(program());
-        c.arg("--model").arg(&set.speech_model).arg("--vad").arg(&set.vad).arg("--voice").arg(&set.voices).args(["--lang", set.lang]);
+        c.arg("--model").arg(&set.speech_model).arg("--vad").arg(&set.vad).arg("--voice").arg(&set.voices).args(["--lang", set.lang, "--short"]);
+        if let Some(e) = set.example { c.args(["--prompt", e]); }
         if cpu { c.arg("--cpu"); }
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]

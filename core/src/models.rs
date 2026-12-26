@@ -40,11 +40,16 @@ const VOICES: File = File {
     sha256: "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
 };
 
+/// Without this, the Devanagari model spells English words in Hindi letters too.
+const MIXED: &str = "मुझे यह favourite movie बहुत अच्छी लगी, और next weekend हम old city घूमने जाएंगे।";
+
 pub struct Set {
     pub speech_model: PathBuf,
     pub vad: PathBuf,
     pub voices: PathBuf,
     pub lang: &'static str,
+    /// An example that shows the model how to write.
+    pub example: Option<&'static str>,
 }
 fn files(kind: &str) -> [&'static File; 3] {
     [if kind == "roman" { &ROMAN } else { &HINGLISH }, &SPEECH, &VOICES]
@@ -60,7 +65,7 @@ fn have(f: &File) -> bool {
 pub fn installed(kind: &str) -> Option<Set> {
     let [m, s, v] = files(kind);
     // The Roman model was trained to treat its output as English.
-    [m, s, v].iter().all(|f| have(f)).then(|| Set { speech_model: path(m), vad: path(s), voices: path(v), lang: if kind == "roman" { "en" } else { "hi" } })
+    [m, s, v].iter().all(|f| have(f)).then(|| Set { speech_model: path(m), vad: path(s), voices: path(v), lang: if kind == "roman" { "en" } else { "hi" }, example: (kind != "roman").then_some(MIXED) })
 }
 
 /// Downloads what's missing and picks up where a broken download stopped.

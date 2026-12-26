@@ -53,6 +53,7 @@ jobs:
           "TrackFileAccess=false" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
           key: ${{ matrix.name }}
           workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
       - if: matrix.name == 'linux'
