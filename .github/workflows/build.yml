@@ -54,8 +54,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
-          # Whisper's Windows build fails on top of a cache from other dependencies, so that one starts fresh when they change.
-          key: ${{ matrix.name == 'local' && format('local-{0}', hashFiles('Cargo.lock')) || matrix.name }}
+          key: ${{ matrix.name }}
           workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
       - if: matrix.name == 'linux'
         run: |
