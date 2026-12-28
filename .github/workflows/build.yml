@@ -52,10 +52,16 @@ jobs:
           "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
           "TrackFileAccess=false" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
+        id: cache
         with:
           prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
           key: ${{ matrix.name }}
           workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
+      # When a dependency changes, the cache matches only in part, and the Whisper files in it are incomplete.
+      # CMake can't build on top of those, so start Whisper again.
+      - if: matrix.name == 'local' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf /c/t/release/build/whisper-rs-sys*
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
