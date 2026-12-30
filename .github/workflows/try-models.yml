@@ -20,10 +20,15 @@ jobs:
     env:
       EARSHOT_HOME: /tmp/earshot
       CLIPS: ${{ inputs.clips }}
+      WHAT: ${{ matrix.what }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with: { key: try-models, prefix-key: any-cpu }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: try-models-${{ hashFiles('.cargo/config.toml') }}
+          prefix-key: any-cpu
       - run: cargo build --release --locked -p earshot -p earshot-local
       - run: ./target/release/earshot setup ${{ (startsWith(matrix.what, 'roman') || matrix.what == 'people') && 'roman' || 'hinglish' }}
-      - run: pip install -q numpy soundfile pyarrow huggingface_hub && python -u tests/try_models.py target/release ${{ matrix.what }}
+      - run: pip install -q numpy soundfile pyarrow huggingface_hub && python -u tests/try_models.py target/release "$WHAT"

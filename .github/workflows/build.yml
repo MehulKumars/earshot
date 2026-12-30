@@ -8,13 +8,14 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push replaces a build that's still running.
+# A newer push to a pull request replaces its build that's still running. Runs on main and releases always finish:
+# each of them gets a group of its own.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # The bundled Opus sources predate CMake 4.
@@ -29,9 +30,10 @@ jobs:
     outputs:
       code: ${{ steps.look.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2  # a pull request is checked out as a merge, and its first parent is main
+          persist-credentials: false
       - id: look
         env:
           EVENT: ${{ github.event_name }}
@@ -47,8 +49,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: any-cpu
           key: test-${{ hashFiles('.cargo/config.toml') }}
@@ -73,12 +77,24 @@ jobs:
     env:
       RUSTFLAGS: ${{ matrix.flags }}
     steps:
-      - uses: actions/checkout@v4
-      # Shader compiler and headers for the graphics card support.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Shader compiler and headers for the graphics card support. The installer is kept between runs, so a slow or
+      # unreachable download site does not fail a build.
+      - if: matrix.name == 'local'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: sdk.exe
+          key: vulkan-sdk-windows-${{ env.VULKAN_VERSION }}
       - if: matrix.name == 'local'
         shell: pwsh
         run: |
-          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe?Human=true"
+          if (!(Test-Path sdk.exe)) {
+            curl.exe -fsSL --retry 3 -o sdk.part "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe?Human=true"
+            if ($LASTEXITCODE -ne 0) { throw 'The Vulkan SDK did not download' }
+            Move-Item sdk.part sdk.exe
+          }
           Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
           if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
@@ -91,7 +107,7 @@ jobs:
           if (!(Get-Command ninja -ErrorAction SilentlyContinue)) { pip install --quiet ninja }
           ninja --version
           "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: any-cpu
           # A new engine setting or shader compiler starts a new cache, or the old engine gets reused.
@@ -106,7 +122,7 @@ jobs:
       - if: matrix.name == 'recorder'
         run: cargo test --release --locked ${{ matrix.packages }}
       - run: cargo build --release --locked ${{ matrix.packages }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.os == 'windows-latest' && 'part' || 'earshot' }}-${{ matrix.name }}
           if-no-files-found: error
@@ -140,15 +156,17 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/upload-artifact/merge@v4
+      - uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: earshot-windows, pattern: 'part-*', delete-merged: true }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, check]  # no release unless the tests passed too
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: earshot-windows, path: dist }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Earshot $GITHUB_REF_NAME" --generate-notes --prerelease
         env:
