@@ -13,7 +13,7 @@ Works with Discord, Google Meet, Zoom, Teams and anything else that makes sound,
 
 ## Set up on Windows
 
-1. Download `earshot-windows` from the newest green build under [Actions](https://github.com/MehulKumars/earshot/actions/workflows/build.yml),
+1. Download `earshot-windows` from the newest green build of `main` under [Actions](https://github.com/MehulKumars/earshot/actions/workflows/build.yml?query=branch%3Amain),
    unzip it, open a terminal there and run `.\earshot.exe install`.
 2. Right-click the microphone in TopBar and pick **Set up free transcription** (or run `earshot setup`).
    It downloads the speech models once, about 0.6 GB, and checks them.

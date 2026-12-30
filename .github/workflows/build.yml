@@ -22,7 +22,28 @@ env:
   VULKAN_VERSION: '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
 
 jobs:
+  # A pull request that only changes documentation has nothing to build. scripts/check.sh asks the same script.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # a pull request is checked out as a merge, and its first parent is main
+      - id: look
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          kind=code
+          if [[ "$EVENT" == pull_request ]]; then kind=$(bash scripts/changed.sh 'HEAD^1'); fi
+          echo "Changed: $kind"
+          if [[ "$kind" == docs ]]; then echo code=false; else echo code=true; fi >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -35,6 +56,8 @@ jobs:
 
   # What scripts/check.sh can't try: the Windows programs, and the graphics card support.
   build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -94,14 +117,23 @@ jobs:
   # main is locked until a job with this name passes, so do not rename it.
   check:
     if: always()
-    needs: [test, build]
+    needs: [changes, test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Everything above passed
-        run: test "$RESULTS" = "success success"
+      # test and build may be skipped only when "changes" found documentation and nothing else.
+      - name: Everything that had to run passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CODE: ${{ needs.changes.outputs.code }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.test.result }} ${{ needs.build.result }}
+        run: |
+          case "$CODE" in
+            true) want='success success success' ;;
+            false) want='success skipped skipped' ;;
+            *) echo "changes did not say what changed: $RESULTS"; exit 1 ;;
+          esac
+          echo "got: $RESULTS, wanted: $want"
+          test "$RESULTS" = "$want"
 
   # One download with everything for Windows.
   windows:
