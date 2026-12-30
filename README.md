@@ -110,6 +110,9 @@ Recordings on your disk are not encrypted by Earshot.
 
 ## Build
 
+`bash scripts/check.sh` runs every test. It is what GitHub runs, and it runs before every push once you have done
+`git config core.hooksPath .githooks`.
+
 `cargo build --release` (needs CMake). Add `--features earshot-local/vulkan` and the Vulkan SDK for graphics card support. `tests/linux.sh` records a pretend call against a stand-in speech server.
 
 | | |
