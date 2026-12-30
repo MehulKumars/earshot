@@ -21,6 +21,18 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: any-cpu
+          key: test
+      - run: bash scripts/check.sh
+
+  # What scripts/check.sh can't try: the Windows programs, and the graphics card support.
   build:
     strategy:
       fail-fast: false
@@ -50,18 +62,22 @@ jobs:
           "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
           # Whisper's build nests folders deeper than Windows' 260 characters allow.
           "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
-          "TrackFileAccess=false" >> $env:GITHUB_ENV
+          # Visual Studio's own builder starts the shader tool's install step before its configure step is done, so it
+          # passed or failed by luck. Ninja keeps the order.
+          if (!(Get-Command ninja -ErrorAction SilentlyContinue)) { pip install --quiet ninja }
+          ninja --version
+          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
-          key: ${{ matrix.name }}
+          key: ${{ matrix.name }}-ninja
           workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
           echo VULKAN_SDK=/usr >> "$GITHUB_ENV"
-      # The Linux job tests everything. Windows repeats only what differs there.
-      - if: matrix.name == 'recorder' || matrix.name == 'linux'
+      # The test job tests everything on Linux. Windows repeats only what differs there.
+      - if: matrix.name == 'recorder'
         run: cargo test --release --locked ${{ matrix.packages }}
       - run: cargo build --release --locked ${{ matrix.packages }}
       - uses: actions/upload-artifact@v4
@@ -71,6 +87,18 @@ jobs:
           path: |
             ${{ matrix.out }}
             !target/release/*.d
+
+  # main is locked until a job with this name passes, so do not rename it.
+  check:
+    if: always()
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything above passed
+        run: test "$RESULTS" = "success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
 
   # One download with everything for Windows.
   windows:
