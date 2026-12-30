@@ -10,6 +10,10 @@ if [[ -z "${CI:-}" && "$(bash scripts/changed.sh)" == docs ]]; then
   exit 0
 fi
 
+# Mistakes in the workflows and these scripts, found in seconds. Each tool is used if it is installed.
+if command -v shellcheck >/dev/null; then shellcheck scripts/*.sh .githooks/pre-push; fi
+if command -v actionlint >/dev/null; then actionlint; fi
+
 # The bundled Opus sources predate CMake 4.
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo test --locked --workspace
