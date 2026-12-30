@@ -19,6 +19,7 @@ permissions:
 env:
   # The bundled Opus sources predate CMake 4.
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  VULKAN_VERSION: '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
 
 jobs:
   test:
@@ -29,7 +30,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: any-cpu
-          key: test
+          key: test-${{ hashFiles('.cargo/config.toml') }}
       - run: bash scripts/check.sh
 
   # What scripts/check.sh can't try: the Windows programs, and the graphics card support.
@@ -40,7 +41,7 @@ jobs:
         include:
           # Built one by one: Opus and Whisper can't be linked into a self-contained exe, the recorder can.
           - { name: recorder, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
-          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'C:/t/release/earshot-local.exe', flags: '' }
+          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'D:/t/release/earshot-local.exe', flags: '' }
           - { name: discord, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
           - { name: linux, os: ubuntu-24.04, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
     name: ${{ matrix.name }}
@@ -54,14 +55,14 @@ jobs:
       - if: matrix.name == 'local'
         shell: pwsh
         run: |
-          $v = '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
-          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
+          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe?Human=true"
           Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
           if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
           "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
           # Whisper's build nests folders deeper than Windows' 260 characters allow.
-          "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
+          # On D:, the drive the code is on, because the cache below can only reach folders on that drive.
+          "CARGO_TARGET_DIR=D:/t" >> $env:GITHUB_ENV
           # Visual Studio's own builder starts the shader tool's install step before its configure step is done, so it
           # passed or failed by luck. Ninja keeps the order.
           if (!(Get-Command ninja -ErrorAction SilentlyContinue)) { pip install --quiet ninja }
@@ -69,9 +70,11 @@ jobs:
           "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
-          key: ${{ matrix.name }}-ninja
-          workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
+          prefix-key: any-cpu
+          # A new engine setting or shader compiler starts a new cache, or the old engine gets reused.
+          key: ${{ matrix.name }}-ninja-${{ hashFiles('.cargo/config.toml') }}-${{ matrix.name == 'local' && env.VULKAN_VERSION || '' }}
+          # The second path is read from the first: rust-cache cannot take a full path such as D:/t here.
+          workspaces: ${{ matrix.name == 'local' && '. -> ../../../t' || '.' }}
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
