@@ -8,39 +8,67 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push replaces a build that's still running.
+# A newer push to a pull request replaces its build that's still running. Runs on main and releases always finish:
+# each of them gets a group of its own.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # The bundled Opus sources predate CMake 4.
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  VULKAN_VERSION: '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
 
 jobs:
+  # A pull request that only changes documentation has nothing to build. scripts/check.sh asks the same script.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2  # a pull request is checked out as a merge, and its first parent is main
+          persist-credentials: false
+      - id: look
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          kind=code
+          if [[ "$EVENT" == pull_request ]]; then kind=$(bash scripts/changed.sh 'HEAD^1'); fi
+          echo "Changed: $kind"
+          if [[ "$kind" == docs ]]; then echo code=false; else echo code=true; fi >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: any-cpu
-          key: test
+          key: test-${{ hashFiles('.cargo/config.toml') }}
       - run: bash scripts/check.sh
 
   # What scripts/check.sh can't try: the Windows programs, and the graphics card support.
   build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           # Built one by one: Opus and Whisper can't be linked into a self-contained exe, the recorder can.
           - { name: recorder, os: windows-latest, packages: -p earshot-core -p earshot, out: target/release/earshot.exe, flags: -C target-feature=+crt-static -C control-flow-guard }
-          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'C:/t/release/earshot-local.exe', flags: '' }
+          - { name: local, os: windows-latest, packages: -p earshot-local --features vulkan, out: 'D:/t/release/earshot-local.exe', flags: '' }
           - { name: discord, os: windows-latest, packages: -p earshot-discord, out: target/release/earshot-discord.exe, flags: '' }
           - { name: linux, os: ubuntu-24.04, packages: --workspace --features earshot-local/vulkan, out: target/release/earshot*, flags: '' }
     name: ${{ matrix.name }}
@@ -49,29 +77,43 @@ jobs:
     env:
       RUSTFLAGS: ${{ matrix.flags }}
     steps:
-      - uses: actions/checkout@v4
-      # Shader compiler and headers for the graphics card support.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Shader compiler and headers for the graphics card support. The installer is kept between runs, so a slow or
+      # unreachable download site does not fail a build.
+      - if: matrix.name == 'local'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: sdk.exe
+          key: vulkan-sdk-windows-${{ env.VULKAN_VERSION }}
       - if: matrix.name == 'local'
         shell: pwsh
         run: |
-          $v = '1.4.328.1'  # Whisper's build breaks with the newest shader compilers
-          curl.exe -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe?Human=true"
+          if (!(Test-Path sdk.exe)) {
+            curl.exe -fsSL --retry 3 -o sdk.part "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe?Human=true"
+            if ($LASTEXITCODE -ne 0) { throw 'The Vulkan SDK did not download' }
+            Move-Item sdk.part sdk.exe
+          }
           Start-Process -Wait .\sdk.exe -ArgumentList '--root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install'
           if (!(Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw 'The Vulkan SDK did not install' }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
           "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
           # Whisper's build nests folders deeper than Windows' 260 characters allow.
-          "CARGO_TARGET_DIR=C:\t" >> $env:GITHUB_ENV
+          # On D:, the drive the code is on, because the cache below can only reach folders on that drive.
+          "CARGO_TARGET_DIR=D:/t" >> $env:GITHUB_ENV
           # Visual Studio's own builder starts the shader tool's install step before its configure step is done, so it
           # passed or failed by luck. Ninja keeps the order.
           if (!(Get-Command ninja -ErrorAction SilentlyContinue)) { pip install --quiet ninja }
           ninja --version
           "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: any-cpu  # change it when .cargo/config.toml changes, or the old engine gets reused
-          key: ${{ matrix.name }}-ninja
-          workspaces: ${{ matrix.name == 'local' && '. -> C:/t' || '.' }}
+          prefix-key: any-cpu
+          # A new engine setting or shader compiler starts a new cache, or the old engine gets reused.
+          key: ${{ matrix.name }}-ninja-${{ hashFiles('.cargo/config.toml') }}-${{ matrix.name == 'local' && env.VULKAN_VERSION || '' }}
+          # The second path is read from the first: rust-cache cannot take a full path such as D:/t here.
+          workspaces: ${{ matrix.name == 'local' && '. -> ../../../t' || '.' }}
       - if: matrix.name == 'linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -yq glslc libvulkan-dev
@@ -80,7 +122,7 @@ jobs:
       - if: matrix.name == 'recorder'
         run: cargo test --release --locked ${{ matrix.packages }}
       - run: cargo build --release --locked ${{ matrix.packages }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.os == 'windows-latest' && 'part' || 'earshot' }}-${{ matrix.name }}
           if-no-files-found: error
@@ -91,29 +133,40 @@ jobs:
   # main is locked until a job with this name passes, so do not rename it.
   check:
     if: always()
-    needs: [test, build]
+    needs: [changes, test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Everything above passed
-        run: test "$RESULTS" = "success success"
+      # test and build may be skipped only when "changes" found documentation and nothing else.
+      - name: Everything that had to run passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CODE: ${{ needs.changes.outputs.code }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.test.result }} ${{ needs.build.result }}
+        run: |
+          case "$CODE" in
+            true) want='success success success' ;;
+            false) want='success skipped skipped' ;;
+            *) echo "changes did not say what changed: $RESULTS"; exit 1 ;;
+          esac
+          echo "got: $RESULTS, wanted: $want"
+          test "$RESULTS" = "$want"
 
   # One download with everything for Windows.
   windows:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/upload-artifact/merge@v4
+      - uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: earshot-windows, pattern: 'part-*', delete-merged: true }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, check]  # no release unless the tests passed too
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: earshot-windows, path: dist }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Earshot $GITHUB_REF_NAME" --generate-notes --prerelease
         env:
