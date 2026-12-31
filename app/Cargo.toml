@@ -14,5 +14,5 @@ rpassword = "7"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
